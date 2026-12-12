@@ -1,0 +1,16 @@
+SYNTHETIC DEMONSTRATION DATA — NOT REAL.
+Project ID: PRJ-7
+Meeting date: 2026-10-08
+Document: PRJ-7 weekly sync notes
+
+DECISIONS
+- Staging database migration approved to go ahead.
+- Test plan will be updated after the API reaches 80%.
+
+ACTION UPDATES
+A-12 | Open | Still waiting for vendor comments
+A-13 | Done | Security review completed, report shared by the owner
+A-14 | Done | Staging migration finished
+
+PENDING DECISIONS
+- Confirm go-live date (target window mid-November)

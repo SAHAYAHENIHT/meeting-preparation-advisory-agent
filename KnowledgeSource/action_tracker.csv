@@ -1,0 +1,12 @@
+# SYNTHETIC DEMONSTRATION DATA — NOT REAL.
+action_id,project_id,description,owner,due_date,priority,status
+A-12,PRJ-7,Finalise vendor SLA,Meera,2026-10-10,High,Open
+A-13,PRJ-7,Complete security review,Anita,2026-10-05,High,Open
+A-14,PRJ-7,Migrate staging database,Kiran,2026-10-08,Medium,Done
+A-15,PRJ-7,Update test plan,Ravi,2026-10-22,Medium,Open
+A-16,PRJ-7,Prepare user training material,Sana,2026-11-05,Low,Open
+A-18,PRJ-7,Update test plan,Leena,2026-10-24,Medium,Open
+A-19,PRJ-7,Confirm go-live date,Meera,2026-11-01,High,Open
+A-21,PRJ-9,Sign off requirements document,Dev,2026-10-15,High,Open
+A-22,PRJ-9,Book usability test room,Priya,2026-10-30,Low,Open
+A-30,PRJ-5,Order replacement laptops,Omar,2026-10-20,Medium,Open

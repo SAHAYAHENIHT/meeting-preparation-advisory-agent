@@ -1,0 +1,13 @@
+SYNTHETIC DEMONSTRATION DATA — NOT REAL.
+Project ID: PRJ-5
+Meeting date: 2026-10-06
+Document: PRJ-5 status call notes
+
+DECISIONS
+- Replacement laptops will be ordered once two quotes are compared.
+
+ACTION UPDATES
+A-30 | Open | Quote comparison under way
+
+PENDING DECISIONS
+- None recorded.

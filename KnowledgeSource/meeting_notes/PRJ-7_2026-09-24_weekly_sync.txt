@@ -1,0 +1,15 @@
+SYNTHETIC DEMONSTRATION DATA — NOT REAL.
+Project ID: PRJ-7
+Meeting date: 2026-09-24
+Document: PRJ-7 weekly sync notes
+
+DECISIONS
+- Vendor SLA draft will be requested by the end of September.
+- Security review to be done before the staging migration is signed off.
+
+ACTION UPDATES
+A-12 | Open | SLA draft requested from vendor
+A-14 | Open | Migration scheduled for first week of October
+
+PENDING DECISIONS
+- None recorded.

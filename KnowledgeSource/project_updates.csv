@@ -1,0 +1,9 @@
+# SYNTHETIC DEMONSTRATION DATA — NOT REAL.
+project_id,date,update,blocker
+PRJ-7,2026-10-03,Staging environment ready,N
+PRJ-7,2026-10-12,API 70% complete,Y
+PRJ-7,2026-10-15,Vendor has not returned SLA draft,Y
+PRJ-7,2026-10-18,Training material outline approved,N
+PRJ-9,2026-10-09,Requirements workshop completed,N
+PRJ-9,2026-10-14,Requirements sign-off waiting for finance input,Y
+PRJ-5,2026-10-11,Laptop quotes received,N

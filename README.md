@@ -1,0 +1,115 @@
+# Meeting Preparation Advisory Agent
+
+An advisory (decision-support) tool that helps a project coordinator prepare for a meeting. It reads the action tracker, project updates and previous meeting notes, then **suggests a prioritised agenda that fits the meeting time**, with a source reference for every item.
+
+> **The human makes the final decision.** Every agenda item is a proposal. The agent never sends invitations, edits the tracker, invents attendees, decisions or owners, or approves anything.
+
+> **All data in this repository is SYNTHETIC DEMONSTRATION DATA — NOT REAL.** The guidelines PDF is a fictional document, not an approved policy.
+
+## What it does
+- Retrieves pending actions, project updates and previous meeting notes for one project.
+- Orders agenda items with explicit rules: **blockers → overdue actions → upcoming decisions → other open actions → progress updates**.
+- Merges duplicate actions (same description).
+- Fits the agenda into the meeting duration and defers lower-priority items, explaining why.
+- Flags conflicts between meeting notes and the tracker. It never silently picks a status.
+- Asks for missing details instead of guessing.
+- Optionally saves a brief locally (JSON + Markdown) without overwriting earlier ones.
+
+## Project structure
+```
+meeting-preparation-advisory-agent/
+├── app.py                      # Streamlit user interface
+├── requirements.txt
+├── src/
+│   ├── lookup_tools.py         # read-only lookup tools (actions, updates, notes)
+│   ├── decision_logic.py       # rules and main function: prepare_meeting_agenda()
+│   └── save_result.py          # save_meeting_brief() (not yet connected to the UI)
+├── KnowledgeSource/            # synthetic demo data (read-only)
+│   ├── action_tracker.csv
+│   ├── project_updates.csv
+│   ├── meeting_notes/*.txt
+│   └── meeting_guidelines.pdf  # fictional guidelines
+├── tests/test_decision_logic.py
+├── docs/                       # project plan, data-source plan, tool list, decision plan
+└── saved_briefs/               # created when a brief is saved (not tracked by git)
+```
+
+## Setup
+Requires **Python 3.10 or newer**.
+
+```bash
+# 1. Clone
+git clone https://github.com/SAHAYAHENIHT/meeting-preparation-advisory-agent.git
+cd meeting-preparation-advisory-agent
+
+# 2. (Optional) create a virtual environment
+python -m venv .venv
+# Windows:  .venv\Scripts\activate
+# macOS/Linux:  source .venv/bin/activate
+
+# 3. Install
+pip install -r requirements.txt
+```
+On Windows you can use `py` instead of `python`.
+
+## Run the app
+```bash
+python -m streamlit run app.py
+```
+Open the address shown in the terminal (usually http://localhost:8501).
+
+### Sample input
+| Field | Value |
+|---|---|
+| Project ID | `PRJ-7` |
+| Meeting date | 2026-10-23 |
+| Objective | `Weekly project sync` |
+| Duration | `60` |
+| Previous meeting date | `2026-10-08` |
+
+Demo projects: `PRJ-7` (full example), `PRJ-9` (no notes), `PRJ-5` (small example).
+
+More cases to try:
+| Try | What you should see |
+|---|---|
+| Duration `30` | Lower-priority items deferred with a reason |
+| Leave "previous meeting date" blank for PRJ-7 | The agent asks which meeting to use |
+| `PRJ-9`, date 2026-10-20 | "No previous notes" stated; continues with tracker |
+| Type `Send the invite` in the last box | Request declined; brief only |
+| Only fill in Project ID | List of missing details |
+
+## Use from Python (no UI)
+```python
+import sys; sys.path.insert(0, "src")
+from decision_logic import prepare_meeting_agenda
+
+result = prepare_meeting_agenda("PRJ-7", "2026-10-23", "Weekly sync", 60,
+                                previous_meeting_date="2026-10-08")
+print(result["status"], result["message"])
+```
+`status` is one of `RECOMMENDATION`, `NEEDS_INFORMATION`, `CANNOT_RECOMMEND`. The result also holds the agenda, deferred items, conflicts, rules applied, evidence, missing information, limitations and a human-review flag.
+
+## Run the tests
+```bash
+python -m unittest discover -s tests -v
+```
+
+## Using your own data
+Replace the files in `KnowledgeSource/` keeping the same layout:
+- `action_tracker.csv`: `action_id,project_id,description,owner,due_date,priority,status` (dates `YYYY-MM-DD`; priority High/Medium/Low; status Open/Done)
+- `project_updates.csv`: `project_id,date,update,blocker` (blocker `Y` or `N`)
+- `meeting_notes/*.txt`: lines `Project ID:` and `Meeting date:`, then sections `DECISIONS`, `ACTION UPDATES` (`A-13 | Done | comment`) and `PENDING DECISIONS`
+- Lines starting with `#` in CSV files are ignored.
+
+## Known limitations / to be confirmed
+These settings are **illustrative** and need confirmation from the course trainer:
+- Time boxes: opening 3, closing 5, blocker 10, overdue 7, decision 8, other action 5, update 3 minutes
+- Meaning of "upcoming decision" (a line under `PENDING DECISIONS` in the notes)
+- Order of groups and sorting inside a group
+- Merging duplicate actions, and the "recent updates" window
+- Once one item does not fit, all lower-priority items are deferred
+
+Other limits: only TXT notes (no DOCX yet); the PDF guidelines are not read at run time; the save function is not yet connected to the UI; no LLM, LangChain or LangGraph is used yet.
+
+## Documentation
+See [docs/](docs/) for the project plan, data-source plan, tool list and decision plan.
