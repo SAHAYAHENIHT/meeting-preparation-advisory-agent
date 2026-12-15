@@ -21,9 +21,13 @@ meeting-preparation-advisory-agent/
 ├── app.py                      # Streamlit user interface
 ├── requirements.txt
 ├── src/
-│   ├── lookup_tools.py         # read-only lookup tools (actions, updates, notes)
+│   ├── lookup_tools.py         # read-only lookup functions (actions, updates, notes)
+│   ├── langchain_tools.py      # the lookups wrapped as LangChain tools
 │   ├── decision_logic.py       # rules and main function: prepare_meeting_agenda()
-│   └── save_result.py          # save_meeting_brief() (not yet connected to the UI)
+│   ├── evidence_retrieval.py   # finds and grades evidence (CSV, notes, PDF)
+│   ├── llm_layer.py            # optional LLM helper (configured by environment variable)
+│   ├── agent_graph.py          # LangGraph workflow + conversation memory
+│   └── save_result.py          # save_meeting_brief() (not connected to the UI or the LLM)
 ├── KnowledgeSource/            # synthetic demo data (read-only)
 │   ├── action_tracker.csv
 │   ├── project_updates.csv
@@ -51,6 +55,29 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 On Windows you can use `py` instead of `python`.
+
+## How it works (LangChain + LangGraph)
+The Streamlit screen sends each request to a LangGraph workflow (`src/agent_graph.py`):
+
+```
+request -> validate -> retrieve evidence -> lookup tools -> Python decision function -> result -> (optional LLM explanation)
+              |               |                  |
+   missing/invalid -> ask     none relevant -> "not enough evidence" (no recommendation)
+```
+- **Rules and calculations stay in Python** (`src/decision_logic.py`). The LLM never decides anything.
+- **LangChain tools** (`src/langchain_tools.py`) expose only the three read-only lookups. The save function and decision function are not LLM-callable.
+- **Short-term memory:** each conversation has its own thread ID, so a follow-up answer continues the same request. It is kept in memory only and is **lost when the app restarts**. Use "Start a new request" for a fresh thread.
+- **Evidence** (`src/evidence_retrieval.py`): every result shows its source file and line/section/page, labelled Relevant / Partly relevant / Not relevant. At most one simple query rewrite is tried.
+- **Optional LLM** (`src/llm_layer.py`): only reads free text into fields, phrases follow-up questions, and explains the Python result. Its output is checked by Python.
+
+### Turning the LLM on (optional)
+The app works without an LLM. To enable free-text input and written explanations, use the provider and model **your trainer approved**:
+```powershell
+pip install <the provider's langchain package>      # e.g. langchain-openai
+$env:MEETING_AGENT_LLM = "provider:model-name"
+$env:<PROVIDER>_API_KEY = "..."                      # set in your environment; never put keys in code or in git
+```
+If this is not set, the app shows a clear message and continues without the LLM.
 
 ## Run the app
 ```bash
@@ -109,7 +136,7 @@ These settings are **illustrative** and need confirmation from the course traine
 - Merging duplicate actions, and the "recent updates" window
 - Once one item does not fit, all lower-priority items are deferred
 
-Other limits: only TXT notes (no DOCX yet); the PDF guidelines are not read at run time; the save function is not yet connected to the UI; no LLM, LangChain or LangGraph is used yet.
+Other limits: only TXT notes (no DOCX yet); the guidelines PDF is searched as evidence but its rules are applied from settings in code; the save function is not connected to the UI; no LLM provider is configured by default; no OCR; conversation memory is lost on restart.
 
 ## Documentation
 See [docs/](docs/) for the project plan, data-source plan, tool list and decision plan.

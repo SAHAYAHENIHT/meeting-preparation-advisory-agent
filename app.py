@@ -1,8 +1,9 @@
 """
-app.py  -  Step 4, Prompt 3: simple Streamlit screen for the Meeting Preparation Advisory Agent.
+app.py  -  Streamlit screen for the Meeting Preparation Advisory Agent.
 
-This file ONLY shows a form and displays the result.
-All rules and calculations stay in src/decision_logic.py (prepare_meeting_agenda).
+Step 5, Prompt 6: the screen now talks to the LangGraph workflow (src/agent_graph.py).
+This file only shows forms and displays what the workflow returns.
+All validation, rules, evidence checks and human-review boundaries stay in the workflow.
 
 Run:  py -m streamlit run app.py
 """
@@ -13,15 +14,42 @@ from pathlib import Path
 import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
-from decision_logic import prepare_meeting_agenda  # noqa: E402
+from agent_graph import ask, build_graph, new_thread_id  # noqa: E402
 
 st.set_page_config(page_title="Meeting Preparation Advisory Agent", page_icon="📋")
+
+
+@st.cache_resource
+def get_graph():
+    """Build the workflow once. Its in-memory conversation store lives inside it."""
+    return build_graph()
+
+
+def start_new_request():
+    st.session_state.thread_id = new_thread_id()      # a new thread = a new, separate conversation
+    st.session_state.result = None
+
+
+if "thread_id" not in st.session_state:
+    start_new_request()
+
 st.title("📋 Meeting Preparation Advisory Agent")
 st.info("This tool suggests an agenda. **A person makes the final decision.** "
         "It cannot send invitations or change the action tracker. "
         "Demo data is SYNTHETIC — NOT REAL.")
 
-# ---------------------------------------------------------------- the form
+graph = get_graph()
+
+
+def run(incoming):
+    try:
+        st.session_state.result = ask(graph, st.session_state.thread_id, incoming)
+    except Exception as err:   # show a clear message instead of a crash
+        st.session_state.result = None
+        st.error(f"The workflow could not run ({type(err).__name__}: {err}). Please check the configuration.")
+
+
+# ---------------------------------------------------------------- new request form
 with st.form("meeting_form"):
     st.subheader("1. Tell me about the meeting")
     st.caption("Fields marked * are required.")
@@ -31,47 +59,86 @@ with st.form("meeting_form"):
     duration = st.number_input("Meeting duration in minutes *", min_value=1, step=5, value=None)
 
     st.subheader("2. Optional")
-    previous = st.text_input("Previous meeting date to use (optional)", placeholder="YYYY-MM-DD",
-                             help="Fill this in if the agent asks which previous meeting to use.")
+    previous = st.text_input("Previous meeting date to use (optional)", placeholder="YYYY-MM-DD")
     include_completed = st.checkbox("Also list completed actions (information only)")
     request_text = st.text_input("Anything else you want the agent to do? (optional)")
+    user_text = st.text_area("Or describe your request in your own words (optional)",
+                             help="Read only when an approved LLM is configured. Fields above always take priority.")
     submitted = st.form_submit_button("Request advice")
 
-if not submitted:
+col1, col2 = st.columns([3, 1])
+col2.button("Start a new request", on_click=start_new_request,
+            help="Forgets this conversation and starts a fresh one.")
+
+if submitted:
+    run({"project_id": project_id,
+         "meeting_date": meeting_date.isoformat() if meeting_date else "",
+         "objective": objective, "duration_minutes": int(duration) if duration else None,
+         "previous_meeting_date": previous.strip(), "include_completed": include_completed,
+         "request_text": request_text, "user_text": user_text})
+
+result = st.session_state.get("result")
+if not result:
     st.stop()
 
-# ---------------------------------------------------------------- call the existing function
-result = prepare_meeting_agenda(
-    project_id=project_id,
-    meeting_date=meeting_date.isoformat() if meeting_date else "",
-    objective=objective,
-    duration_minutes=int(duration) if duration else None,
-    previous_meeting_date=previous.strip() or None,
-    include_completed=include_completed,
-    request_text=request_text,
-)
+outcome = result["outcome"]
+decision = result.get("decision") or {}
 
-# ---------------------------------------------------------------- show the result
-status = result["status"]
+# ---------------------------------------------------------------- LLM / configuration message
+if result.get("llm_status"):
+    if "configured" in result["llm_status"].lower() and "No approved" not in result["llm_status"]:
+        st.caption(result["llm_status"])
+    else:
+        st.info(result["llm_status"])
+for note in result.get("llm_notes", []):
+    st.warning(note)
+
 st.header("Result")
-if status == "RECOMMENDATION":
+if outcome == "RECOMMENDATION":
     st.success(result["message"])
-elif status == "NEEDS_INFORMATION":
+elif outcome == "NEEDS_INFORMATION":
     st.warning(f"More information is needed: {result['message']}")
 else:
     st.error(result["message"])
 
-if result["declined_requests"]:
-    for text in result["declined_requests"]:
-        st.error("Declined: " + text + " I can only prepare a brief.")
+# ---------------------------------------------------------------- clarification / follow-up
+if outcome == "NEEDS_INFORMATION":
+    st.subheader("Clarification needed")
+    if result.get("followup_question"):
+        st.write(result["followup_question"])
+    for q in result["questions"]:
+        st.write("• " + q)
+    st.caption("Your answer continues this same request. Press 'Start a new request' to begin a different one.")
+    with st.form("followup_form"):
+        answers = {}
+        for field in result["missing_fields"]:
+            if field == "project_id":
+                answers[field] = st.text_input("Project ID *")
+            elif field == "meeting_date":
+                d = st.date_input("Meeting date *", value=None, key="fu_date")
+                answers[field] = d.isoformat() if d else ""
+            elif field == "objective":
+                answers[field] = st.text_input("Meeting objective *", key="fu_obj")
+            elif field == "duration_minutes":
+                n = st.number_input("Meeting duration in minutes *", min_value=1, step=5, value=None, key="fu_dur")
+                answers[field] = int(n) if n else None
+            elif field == "previous_meeting_date":
+                answers[field] = st.text_input("Previous meeting date to use (YYYY-MM-DD) *", key="fu_prev")
+        if st.form_submit_button("Send answer"):
+            run(answers)
+            st.rerun()
 
+for text in decision.get("declined_requests", []):
+    st.error("Declined: " + text + " I can only prepare a brief.")
+
+# ---------------------------------------------------------------- recommendation
 st.subheader("Advice or recommendation")
-if status == "RECOMMENDATION":
-    ts = result["time_summary"]
+if outcome == "RECOMMENDATION":
+    ts = decision["time_summary"]
     st.caption(f"Opening {ts['opening_minutes']} min · items {ts['minutes_used_by_items']} min · "
                f"closing {ts['closing_minutes']} min · total {ts['total_planned_minutes']} of "
                f"{ts['meeting_minutes']} min. These are suggestions only.")
-    for item in result["agenda"]:
+    for item in decision["agenda"]:
         st.markdown(f"**{item['order']}. {item['title']}** — {item['minutes']} min")
         details = [item["reason"]]
         if item["owners"]:
@@ -82,38 +149,53 @@ if status == "RECOMMENDATION":
         st.write("\n\n".join(details))
         if item["conflict"]:
             st.warning("Conflict: " + item["conflict"])
-    if result["deferred_items"]:
-        with st.expander(f"Deferred items ({len(result['deferred_items'])})"):
-            for item in result["deferred_items"]:
+    if decision["deferred_items"]:
+        with st.expander(f"Deferred items ({len(decision['deferred_items'])})"):
+            for item in decision["deferred_items"]:
                 st.write(f"**{item['title']}** — {item['defer_reason']}")
+    if result.get("explanation"):
+        st.subheader("Explanation (written by the LLM from the result above)")
+        st.write(result["explanation"])
 else:
-    st.write("No recommendation can be shown yet. See the message above and the missing information below.")
+    st.write("No recommendation is shown. See the message above.")
 
 st.subheader("Rules applied")
-for line in result["rules_applied"] or ["No rules were applied yet."]:
+for line in decision.get("rules_applied") or ["No rules were applied yet."]:
     st.write("• " + line)
 
+# ---------------------------------------------------------------- evidence
 st.subheader("Evidence and source references")
-for line in result["evidence"] or ["None."]:
+evidence = result.get("retrieved_evidence") or []
+if evidence:
+    st.caption("Only evidence labelled Relevant supports the recommendation.")
+    st.dataframe([{"Relevance": e["relevance"], "Source": e["source"], "Where": e["locator"],
+                   "Why": e["reason"], "Excerpt": e["excerpt"]} for e in evidence], width="stretch")
+else:
+    st.write("No evidence was retrieved.")
+for q in result.get("queries_tried", []):
+    st.caption(f"Search used: {q}")
+for doc in result.get("unreadable_documents", []):
+    st.warning("Could not read: " + doc)
+
+st.subheader("Assumptions")
+for line in result.get("assumptions") or ["None."]:
     st.write("• " + line)
 
 st.subheader("Missing information")
-for line in result["missing_information"] or ["Nothing reported as missing."]:
+missing = decision.get("missing_information") or (result["questions"] if outcome == "NEEDS_INFORMATION" else [])
+for line in missing or ["Nothing reported as missing."]:
     st.write("• " + line)
-
-st.subheader("Conflicts between sources")
-for c in result["conflicts"]:
+for c in decision.get("conflicts", []):
     st.warning(c["message"])
-if not result["conflicts"]:
-    st.write("None found.")
 
 st.subheader("Limitations")
-for line in result["limitations"] or ["None reported."]:
+for line in decision.get("limitations") or ["None reported."]:
     st.write("• " + line)
+st.caption("Conversation memory is kept only while the app is running. It is lost when the app restarts.")
 
 st.subheader("Human review")
 st.warning(("Human review needed: " if result["human_review_needed"] else "") + result["human_review_note"])
 
 with st.expander("Details still to be confirmed with the trainer"):
-    for line in result["unresolved_items"]:
+    for line in decision.get("unresolved_items", []):
         st.write("• " + line)
