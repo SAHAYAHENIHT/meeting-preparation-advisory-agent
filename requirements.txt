@@ -2,4 +2,4 @@ streamlit
 langchain
 langgraph
 pypdf
-langchain-google-genai
+langchain-groq

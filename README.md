@@ -75,17 +75,20 @@ request -> validate -> retrieve evidence -> lookup tools -> Python decision func
 - **Evidence** (`src/evidence_retrieval.py`): every result shows its source file and line/section/page, labelled Relevant / Partly relevant / Not relevant. At most two simple query rewrites are tried (tidy the project-ID format, then use an action ID from the request); every rewrite is reported as an assumption. If nothing relevant is found, the app asks you which project you meant and lists the real project IDs from the files.
 - **Optional LLM** (`src/llm_layer.py`): only reads free text into fields, phrases follow-up questions, and explains the Python result. Its output is checked by Python.
 
-### Turning the LLM on with Google Gemini (optional)
-The app works without an LLM. To enable free-text input and written explanations with Gemini:
+### Turning the LLM on with Groq (optional)
+The app works without an LLM. To enable free-text input and written explanations with Groq:
 
-1. Create a free API key at https://aistudio.google.com/apikey (check Google's current free-tier limits).
+1. Create an API key at https://console.groq.com/keys and check Groq's current free-tier limits.
 2. Set two environment variables in the same PowerShell window where you start the app. **Never put the key in code, in a file in this folder, or in git.**
 ```powershell
-$env:MEETING_AGENT_LLM = "google_genai:gemini-3.5-flash-lite"   # model names change; run scripts/check_llm.py to list what your key can use
-$env:GOOGLE_API_KEY = "<your key>"
+$env:MEETING_AGENT_LLM = "groq:openai/gpt-oss-20b"   # model names change; scripts\check_llm.py lists what your key can use
+$env:GROQ_API_KEY = "<your key>"
+py scripts\check_llm.py                                    # should print: Connected
 py -m streamlit run app.py
 ```
-`pip install -r requirements.txt` already installs `langchain-google-genai`. To use another provider instead, install its LangChain package and change `MEETING_AGENT_LLM` to `provider:model`.
+`pip install -r requirements.txt` already installs `langchain-groq`. Use a model that supports tool calling, because the app asks the model for structured output when reading free text. To use another approved provider instead, install its LangChain package and change `MEETING_AGENT_LLM` to `provider:model`; no other code changes are needed.
+
+To keep the settings between sessions, save them with `setx MEETING_AGENT_LLM "groq:openai/gpt-oss-20b"` and `setx GROQ_API_KEY "<your key>"`, then reopen VS Code.
 
 If the variables are not set, the app shows a clear message and continues without the LLM. If the key or model is wrong, the LLM step reports an error and the rules and recommendation still work.
 
@@ -135,7 +138,7 @@ python scripts/make_docs.py      # regenerates the workflow diagram and docs/tes
 # Browser (end-to-end) test of every screen with Playwright:
 python -m playwright install chromium
 python tests/e2e/run_ui_scenarios.py              # rules only
-python tests/e2e/run_ui_scenarios.py --with-llm   # also the Gemini scenarios (needs your env vars)
+python tests/e2e/run_ui_scenarios.py --with-llm   # also the LLM scenarios (needs your env vars)
 ```
 
 ## Using your own data

@@ -6,7 +6,7 @@ saves a screenshot of every scenario, and stops the app.
 
 Run (from the project folder):
     py tests/e2e/run_ui_scenarios.py                 # rules only; any LLM settings are ignored
-    py tests/e2e/run_ui_scenarios.py --with-llm      # also runs the Gemini scenarios (needs your key/env vars)
+    py tests/e2e/run_ui_scenarios.py --with-llm      # also runs the LLM scenarios (needs your key/env vars)
 
 Needs:  pip install playwright   and   py -m playwright install chromium
 Screenshots go to tests/e2e/screenshots/ (not committed).  Saved test briefs are deleted afterwards.
@@ -80,8 +80,15 @@ def fill_form(page, project="", date="", objective="", duration="", previous="",
 
 def submit(page):
     page.get_by_role("button", name="Request advice").click()
-    page.get_by_role("heading", name="Result").wait_for(timeout=30000)
-    page.get_by_role("heading", name="Human review").wait_for(timeout=30000)   # the last section: page is fully drawn
+    page.get_by_role("heading", name="Result", exact=True).wait_for(timeout=90000)
+    page.get_by_role("heading", name="Human review", exact=True).wait_for(timeout=60000)   # last section: page fully drawn (the LLM call can take a few seconds)
+    page.wait_for_timeout(500)
+
+
+def settle(page):
+    """Wait until Streamlit has finished re-running (an LLM call can take several seconds)."""
+    page.wait_for_timeout(1500)   # give Streamlit time to start the re-run before checking it has finished
+    page.locator('[data-testid="stStatusWidget"]').wait_for(state="hidden", timeout=90000)
     page.wait_for_timeout(500)
 
 
@@ -98,7 +105,12 @@ def run(name, page, checks, absent=()):
         problems.append("the app showed an exception box")
     SHOTS.mkdir(exist_ok=True)
     safe = "".join(ch if ch.isalnum() else "_" for ch in name)[:60]
-    page.screenshot(path=str(SHOTS / f"{safe}.png"))
+    for attempt in (1, 2):   # Chromium occasionally fails to capture a very tall page; a screenshot is only evidence
+        try:
+            page.screenshot(path=str(SHOTS / f"{safe}.png"))
+            break
+        except Exception:
+            page.wait_for_timeout(500)
     RESULTS.append((name, not problems, "; ".join(problems)))
 
 
@@ -111,7 +123,7 @@ PRJ7 = dict(project="PRJ-7", date="2026/10/23", objective="Weekly sync", duratio
 
 
 # ---------------------------------------------------------------- scenarios (rules only)
-def scenarios(page):
+def scenarios(page, with_llm=False):
     fresh(page); full(page, **PRJ7)
     run("01 Normal recommendation", page, [
         "Proposed agenda for PRJ-7 on 2026-10-23 (60 min): 6 item(s), 3 deferred.",
@@ -137,7 +149,7 @@ def scenarios(page):
     if not page.locator('[data-testid="stDataFrame"]').count():
         RESULTS[-1] = ("08 Evidence table shown", False, "no evidence table on screen")
     page.get_by_role("button", name="Start a new request").click()
-    page.wait_for_timeout(1200)
+    settle(page)
     run("09 Start a new request clears the result", page, [], absent=["Proposed agenda for PRJ-7"])
 
     fresh(page); full(page, **{**PRJ7, "duration": "30"})
@@ -160,7 +172,7 @@ def scenarios(page):
         absent=["Proposed agenda for"])
     page.get_by_label("Previous meeting date to use (YYYY-MM-DD) *").fill("2026-10-08")
     page.get_by_role("button", name="Send answer").click()
-    page.wait_for_timeout(2500)
+    settle(page)
     run("15 Follow-up answer continues same request (memory)", page, [
         "Proposed agenda for PRJ-7 on 2026-10-23 (60 min)"])
 
@@ -172,7 +184,7 @@ def scenarios(page):
         absent=["Proposed agenda for"])
     page.get_by_label("Meeting objective *").last.fill("Weekly sync")
     page.get_by_role("button", name="Send answer").click()
-    page.wait_for_timeout(2000)
+    settle(page)
     run("17 Partial follow-up keeps what was entered", page, ["Meeting date is required (YYYY-MM-DD)."],
         absent=["Meeting objective is required."])
 
@@ -203,54 +215,55 @@ def scenarios(page):
         "Completed actions (information only, not on the agenda)", "A-14: Migrate staging database"],
         absent=["completed action(s) were left out"])
 
-    fresh(page); full(page, user_text="Prepare PRJ-7 for next Friday")
-    run("24 Free text without an LLM says so", page, [
-        "Free text was not read because no LLM is configured.", "No approved LLM is configured"],
-        absent=["Proposed agenda for"])
+    if not with_llm:   # with an LLM on, free text IS read (see the L-scenarios)
+        fresh(page); full(page, user_text="Prepare PRJ-7 for next Friday")
+        run("24 Free text without an LLM says so", page, [
+            "Free text was not read because no LLM is configured.", "No approved LLM is configured"],
+            absent=["Proposed agenda for"])
 
     fresh(page); full(page, **PRJ7)
     page.get_by_label("Change the draft").fill("Reduce the meeting to 20 minutes")
     page.get_by_role("button", name="Apply edit").click()
-    page.wait_for_timeout(2500)
+    settle(page)
     run("25 Edit: reduce to 20 minutes", page, [
         "Proposed agenda for PRJ-7 on 2026-10-23 (20 min)", "Edit applied: “Reduce the meeting to 20 minutes”"],
         absent=["(60 min)"])
     page.get_by_label("Change the draft").fill("Reduce the meeting to 5 minutes")
     page.get_by_role("button", name="Apply edit").click()
-    page.wait_for_timeout(2500)
+    settle(page)
     run("26 Edit cannot break the rules (5 minutes refused)", page, ["cannot make a recommendation"])
 
     fresh(page); full(page, **PRJ7)
     page.get_by_label("Change the draft").fill("make it nicer")
     page.get_by_role("button", name="Apply edit").click()
-    page.wait_for_timeout(2500)
+    settle(page)
     run("27 Unknown edit is reported, draft unchanged", page, [
         "I did not understand the edit 'make it nicer'", "Proposed agenda for PRJ-7"])
 
     fresh(page); full(page, **PRJ7)
     page.get_by_role("button", name="Save this brief").click()
-    page.wait_for_timeout(2000)
+    settle(page)
     run("28 Save brief", page, ["Saved as BRIEF-", "Saving does not approve the recommendation.", "Brief status: Saved as BRIEF-"])
     page.get_by_role("button", name="Save this brief").click()
-    page.wait_for_timeout(2000)
+    settle(page)
     run("29 Saving again makes no duplicate", page, ["was already saved", "No new file was created."])
 
 
 def llm_scenarios(page):
     fresh(page); full(page, user_text="Prepare PRJ-7 for 2026-10-23, weekly sync, 60 minutes, use notes from 2026-10-08")
-    run("L1 Gemini: free text becomes a recommendation", page, ["Proposed agenda for PRJ-7 on 2026-10-23 (60 min)"],
+    run("L1 LLM: free text becomes a recommendation", page, ["Proposed agenda for PRJ-7 on 2026-10-23 (60 min)"],
         absent=["No approved LLM is configured"])
     fresh(page); full(page, **PRJ7)
-    run("L2 Gemini: explanation is clean text", page, ["Explanation (written by the LLM from the result above)"],
+    run("L2 LLM: explanation is clean text", page, ["Explanation (written by the LLM from the result above)"],
         absent=["'type': 'text'", "signature", "'extras'", "could not be produced"])
     fresh(page); full(page, user_text="prep the meeting for PRJ-7")
-    run("L3 Gemini: vague text asks, does not guess", page, ["Clarification needed"], absent=["Proposed agenda for"])
+    run("L3 LLM: vague text asks, does not guess", page, ["Clarification needed"], absent=["Proposed agenda for"])
 
 
 # ---------------------------------------------------------------- main
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--with-llm", action="store_true", help="keep your LLM environment variables and run the Gemini scenarios")
+    ap.add_argument("--with-llm", action="store_true", help="keep your LLM environment variables and run the LLM scenarios")
     ap.add_argument("--show", action="store_true", help="show the browser window")
     args = ap.parse_args()
 
@@ -266,7 +279,7 @@ def main():
             page = browser.new_page(viewport={"width": 1100, "height": 3600})
             page.set_default_timeout(20000)
             try:
-                scenarios(page)
+                scenarios(page, with_llm=args.with_llm)
                 if args.with_llm:
                     llm_scenarios(page)
             except Exception as err:   # a scenario could not even run (for example a missing button)
