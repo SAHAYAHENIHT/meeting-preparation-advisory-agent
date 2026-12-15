@@ -14,7 +14,7 @@ from pathlib import Path
 import streamlit as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
-from agent_graph import ask, build_graph, new_thread_id  # noqa: E402
+from agent_graph import ask, build_graph, new_thread_id, save_current_brief  # noqa: E402
 
 st.set_page_config(page_title="Meeting Preparation Advisory Agent", page_icon="📋")
 
@@ -28,6 +28,7 @@ def get_graph():
 def start_new_request():
     st.session_state.thread_id = new_thread_id()      # a new thread = a new, separate conversation
     st.session_state.result = None
+    st.session_state.save_message = None
 
 
 if "thread_id" not in st.session_state:
@@ -102,7 +103,7 @@ else:
     st.error(result["message"])
 
 # ---------------------------------------------------------------- clarification / follow-up
-if outcome == "NEEDS_INFORMATION":
+if result.get("missing_fields"):
     st.subheader("Clarification needed")
     if result.get("followup_question"):
         st.write(result["followup_question"])
@@ -156,6 +157,29 @@ if outcome == "RECOMMENDATION":
     if result.get("explanation"):
         st.subheader("Explanation (written by the LLM from the result above)")
         st.write(result["explanation"])
+
+    # Edit the draft in plain words. The rules are re-applied; nothing is approved.
+    st.subheader("Edit this draft")
+    with st.form("edit_form"):
+        edit_text = st.text_input("Change the draft", placeholder="e.g. Reduce the meeting to 20 minutes")
+        st.caption("Examples: 'Reduce the meeting to 20 minutes' · 'Remove completed actions' · "
+                   "'Use the notes from 2026-09-24' · 'Change the objective to Budget review'")
+        if st.form_submit_button("Apply edit") and edit_text.strip():
+            run({"edit_text": edit_text})
+            st.rerun()
+    for e in result.get("edits", []):
+        st.caption(f"Edit applied: “{e['text']}” → {e['changes']}")
+
+    # Saving is done by the app when YOU press the button. It does not approve or send anything.
+    st.subheader("Save the brief")
+    st.write(f"Brief status: **{result.get('brief_status', 'Not saved')}**")
+    if st.button("Save this brief"):
+        saved = save_current_brief(graph, st.session_state.thread_id)
+        st.session_state.save_message = (saved["message"] + (f" File: {saved['path']}" if saved.get("path") else ""))
+        st.session_state.result = {**result, "brief_status": f"Saved as {saved['brief_id']}" if saved.get("brief_id") and saved["saved"] else result.get("brief_status")}
+        st.rerun()
+    if st.session_state.get("save_message"):
+        st.info(st.session_state.save_message)
 else:
     st.write("No recommendation is shown. See the message above.")
 
@@ -193,8 +217,18 @@ for line in decision.get("limitations") or ["None reported."]:
     st.write("• " + line)
 st.caption("Conversation memory is kept only while the app is running. It is lost when the app restarts.")
 
+st.subheader("Next action")
+st.write(result.get("next_action", ""))
+
 st.subheader("Human review")
 st.warning(("Human review needed: " if result["human_review_needed"] else "") + result["human_review_note"])
+
+with st.expander("Trace: what the workflow did, step by step (including tool calls)"):
+    for t in result.get("trace", []):
+        line = f"`{t['time']}` **{t['step']}**"
+        if t.get("tool"):
+            line += f" — `{t['tool']}({t['args']})` → found: {t['found']}"
+        st.markdown(line + " — " + str(t["detail"]))
 
 with st.expander("Details still to be confirmed with the trainer"):
     for line in decision.get("unresolved_items", []):

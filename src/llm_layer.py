@@ -69,6 +69,27 @@ def parse_user_text(llm, text):
         return {}, f"The LLM could not read the request ({type(err).__name__}). Please use the form fields."
 
 
+class EditFields(BaseModel):
+    """Only the changes the user clearly asked for. Leave a field empty if it is not mentioned."""
+    duration_minutes: Optional[int] = Field(None, description="New meeting length in minutes")
+    include_completed: Optional[bool] = Field(None, description="True to also list completed actions, False to remove them")
+    previous_meeting_date: Optional[str] = Field(None, description="Date of the previous meeting notes to use, YYYY-MM-DD")
+    objective: Optional[str] = Field(None, description="New meeting objective")
+
+
+def parse_edit(llm, text):
+    """LLM job 1b: read an edit command the Python parser did not recognise. Returns (changes, error)."""
+    try:
+        parsed = llm.with_structured_output(EditFields).invoke([
+            ("system", "The user wants to change a draft meeting agenda. Extract ONLY the changes they clearly asked "
+                       "for. Leave anything not mentioned empty. Never guess."),
+            ("human", text)])
+        data = parsed.model_dump() if hasattr(parsed, "model_dump") else dict(parsed)
+        return {k: v for k, v in data.items() if v not in (None, "")}, None
+    except Exception as err:
+        return {}, f"The LLM could not read the edit ({type(err).__name__})."
+
+
 def phrase_followup(llm, questions):
     """LLM job 2: ask a clear, polite follow-up question. Falls back to None on any problem."""
     try:

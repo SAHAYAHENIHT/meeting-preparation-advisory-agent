@@ -418,6 +418,55 @@ def prepare_meeting_agenda(project_id, meeting_date, objective, duration_minutes
 
 
 # ----------------------------------------------------------------------
+# Named agenda functions from the project blueprint (build steps 3).
+# They reuse prepare_meeting_agenda / allocate_time, so no rule is written twice.
+# ----------------------------------------------------------------------
+_NO_LIMIT_MINUTES = 100000   # lets every item "fit", so we get the full priority order
+
+
+def prioritise_agenda_items(project_id, meeting_date, previous_meeting_date=None, data_dir=None):
+    """
+    Order the candidate agenda items using the explicit rules (blockers first, then overdue
+    actions, upcoming decisions, other open actions, progress updates). No time limit is applied.
+    Returns {"status": "OK" or the reason it could not be done, "message", "items", "conflicts", ...}
+    """
+    r = prepare_meeting_agenda(project_id, meeting_date, "prioritisation only", _NO_LIMIT_MINUTES,
+                               previous_meeting_date=previous_meeting_date, data_dir=data_dir)
+    if r["status"] != "RECOMMENDATION":
+        return {"status": r["status"], "message": r["message"], "items": [], "conflicts": r["conflicts"],
+                "missing_information": r["missing_information"]}
+    items = []
+    for n, item in enumerate(r["agenda"], start=1):
+        clean = {k: v for k, v in item.items() if k not in ("minutes", "order")}
+        clean["priority_order"] = n
+        items.append(clean)
+    return {"status": "OK", "message": f"{len(items)} candidate item(s) in priority order.",
+            "items": items, "conflicts": r["conflicts"], "missing_information": r["missing_information"],
+            "limitations": r["limitations"]}
+
+
+def allocate_agenda_time(items, duration_minutes):
+    """
+    Keep the proposed agenda inside the meeting duration. items come from prioritise_agenda_items.
+    Returns {"status", "message", "agenda", "deferred_items", "time_summary"}.
+    """
+    if isinstance(duration_minutes, bool) or not isinstance(duration_minutes, int) or duration_minutes <= 0:
+        return {"status": "NEEDS_INFORMATION", "message": "Duration must be a whole number of minutes above 0.",
+                "agenda": [], "deferred_items": [], "time_summary": {}}
+    unknown = [i.get("type") for i in items if i.get("type") not in TIME_BOXES]
+    if unknown:
+        return {"status": "NEEDS_INFORMATION", "message": f"Unknown item type(s): {sorted(set(map(str, unknown)))}.",
+                "agenda": [], "deferred_items": [], "time_summary": {}}
+    if duration_minutes - OPENING_MINUTES - CLOSING_MINUTES <= 0:
+        return {"status": "CANNOT_RECOMMEND",
+                "message": f"A {duration_minutes}-minute meeting leaves no time after opening and closing.",
+                "agenda": [], "deferred_items": list(items), "time_summary": {}}
+    agenda, deferred, summary = allocate_time(items, duration_minutes)
+    return {"status": "OK", "message": f"{len(agenda)} item(s) planned, {len(deferred)} deferred.",
+            "agenda": agenda, "deferred_items": deferred, "time_summary": summary}
+
+
+# ----------------------------------------------------------------------
 # Simple example:  py src/decision_logic.py
 # ----------------------------------------------------------------------
 def _print(result):

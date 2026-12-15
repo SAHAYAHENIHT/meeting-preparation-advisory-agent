@@ -22,12 +22,13 @@ meeting-preparation-advisory-agent/
 ├── requirements.txt
 ├── src/
 │   ├── lookup_tools.py         # read-only lookup functions (actions, updates, notes)
-│   ├── langchain_tools.py      # the lookups wrapped as LangChain tools
+│   ├── langchain_tools.py      # 7 LangChain tools: 3 lookups, evidence, conflicts, agenda priority, agenda time
+│   ├── edit_requests.py        # understands edits like "Reduce the meeting to 20 minutes"
 │   ├── decision_logic.py       # rules and main function: prepare_meeting_agenda()
 │   ├── evidence_retrieval.py   # finds and grades evidence (CSV, notes, PDF)
 │   ├── llm_layer.py            # optional LLM helper (configured by environment variable)
 │   ├── agent_graph.py          # LangGraph workflow + conversation memory
-│   └── save_result.py          # save_meeting_brief() (not connected to the UI or the LLM)
+│   └── save_result.py          # save_meeting_brief(): used by the app's Save button, never by the LLM
 ├── KnowledgeSource/            # synthetic demo data (read-only)
 │   ├── action_tracker.csv
 │   ├── project_updates.csv
@@ -65,19 +66,28 @@ request -> validate -> retrieve evidence -> lookup tools -> Python decision func
    missing/invalid -> ask     none relevant -> "not enough evidence" (no recommendation)
 ```
 - **Rules and calculations stay in Python** (`src/decision_logic.py`). The LLM never decides anything.
-- **LangChain tools** (`src/langchain_tools.py`) expose only the three read-only lookups. The save function and decision function are not LLM-callable.
+- **Seven LangChain tools** (`src/langchain_tools.py`): three read-only lookups, document/evidence retrieval, conflict check, agenda prioritisation and agenda time allocation. Each wraps an existing function. The save function and the full decision function are **not** tools, so an LLM can never save, approve, send or change anything.
+- **Edit the draft in plain words:** "Reduce the meeting to 20 minutes", "Remove completed actions", "Use the notes from 2026-09-24". Python reads the edit, then the rules are re-applied.
+- **Trace:** every run records each step and tool call (shown in the app under "Trace").
+- **Save:** the "Save this brief" button writes a JSON + Markdown brief to `saved_briefs/`. Saving the same brief twice makes no duplicate, and saving never approves anything.
+- **Workflow diagram:** see [docs/workflow_diagram.md](docs/workflow_diagram.md). **Test evidence:** [docs/test_evidence.md](docs/test_evidence.md).
 - **Short-term memory:** each conversation has its own thread ID, so a follow-up answer continues the same request. It is kept in memory only and is **lost when the app restarts**. Use "Start a new request" for a fresh thread.
-- **Evidence** (`src/evidence_retrieval.py`): every result shows its source file and line/section/page, labelled Relevant / Partly relevant / Not relevant. At most one simple query rewrite is tried.
+- **Evidence** (`src/evidence_retrieval.py`): every result shows its source file and line/section/page, labelled Relevant / Partly relevant / Not relevant. At most two simple query rewrites are tried (tidy the project-ID format, then use an action ID from the request); every rewrite is reported as an assumption. If nothing relevant is found, the app asks you which project you meant and lists the real project IDs from the files.
 - **Optional LLM** (`src/llm_layer.py`): only reads free text into fields, phrases follow-up questions, and explains the Python result. Its output is checked by Python.
 
-### Turning the LLM on (optional)
-The app works without an LLM. To enable free-text input and written explanations, use the provider and model **your trainer approved**:
+### Turning the LLM on with Google Gemini (optional)
+The app works without an LLM. To enable free-text input and written explanations with Gemini:
+
+1. Create a free API key at https://aistudio.google.com/apikey (check Google's current free-tier limits).
+2. Set two environment variables in the same PowerShell window where you start the app. **Never put the key in code, in a file in this folder, or in git.**
 ```powershell
-pip install <the provider's langchain package>      # e.g. langchain-openai
-$env:MEETING_AGENT_LLM = "provider:model-name"
-$env:<PROVIDER>_API_KEY = "..."                      # set in your environment; never put keys in code or in git
+$env:MEETING_AGENT_LLM = "google_genai:gemini-2.5-flash"   # check Google's model list if this name is retired
+$env:GOOGLE_API_KEY = "<your key>"
+py -m streamlit run app.py
 ```
-If this is not set, the app shows a clear message and continues without the LLM.
+`pip install -r requirements.txt` already installs `langchain-google-genai`. To use another provider instead, install its LangChain package and change `MEETING_AGENT_LLM` to `provider:model`.
+
+If the variables are not set, the app shows a clear message and continues without the LLM. If the key or model is wrong, the LLM step reports an error and the rules and recommendation still work.
 
 ## Run the app
 ```bash
@@ -118,7 +128,9 @@ print(result["status"], result["message"])
 
 ## Run the tests
 ```bash
-python -m unittest discover -s tests -v
+pip install -r requirements-dev.txt
+python -m pytest tests -v
+python scripts/make_docs.py      # regenerates the workflow diagram and docs/test_evidence.md
 ```
 
 ## Using your own data
@@ -136,7 +148,7 @@ These settings are **illustrative** and need confirmation from the course traine
 - Merging duplicate actions, and the "recent updates" window
 - Once one item does not fit, all lower-priority items are deferred
 
-Other limits: only TXT notes (no DOCX yet); the guidelines PDF is searched as evidence but its rules are applied from settings in code; the save function is not connected to the UI; no LLM provider is configured by default; no OCR; conversation memory is lost on restart.
+Other limits: only TXT notes (no DOCX yet); the guidelines PDF is searched as evidence but its rules are applied from settings in code; evidence search is simple keyword matching (no embeddings), with at most two query rewrites; no LLM provider is configured by default; no OCR; conversation memory is lost on restart.
 
 ## Documentation
 See [docs/](docs/) for the project plan, data-source plan, tool list and decision plan.

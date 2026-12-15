@@ -1,22 +1,31 @@
 """
-langchain_tools.py  -  Step 5, Prompt 1: the existing lookup functions as LangChain tools.
+langchain_tools.py  -  the existing functions as LangChain tools (Step 5 Prompt 1, extended).
 
-Only SAFE, READ-ONLY lookup functions are exposed here. Each tool is a thin wrapper:
-it calls the existing function in lookup_tools.py and returns its result unchanged.
-No lookup logic is rewritten.
+Every tool is a thin wrapper: it calls an existing function and returns its result unchanged.
+No rule or lookup logic is written here.
 
-NOT exposed on purpose (the LLM must never be able to call them):
-  * save_meeting_brief   - saving stays under the control of the application / a person
-  * prepare_meeting_agenda - the decision function is called by the workflow, not by the LLM
+READ-ONLY lookups:      get_pending_actions_tool, get_project_updates_tool, get_meeting_notes_tool
+READ-ONLY evidence:     retrieve_evidence_tool           (finds sources, grades relevance)
+RULE EVALUATION:        find_conflicts_tool              (notes vs tracker)
+                        prioritise_agenda_items_tool     (explicit priority rules)
+                        allocate_agenda_time_tool        (fit the agenda to the meeting time)
+
+NOT exposed on purpose - an LLM must never be able to call these:
+  * save_meeting_brief      - saving stays under the control of the application / a person
+  * prepare_meeting_agenda  - the full decision is run by the workflow, not chosen by the LLM
+No tool approves a decision, sends an invitation or changes a tracker record.
 """
 
 from typing import Optional
 
 from langchain_core.tools import tool
 
+import decision_logic
+import evidence_retrieval
 import lookup_tools
 
 
+# ---------------------------------------------------------------- lookups
 @tool
 def get_pending_actions_tool(project_id: str, include_completed: bool = False) -> dict:
     """List the actions for ONE project from the action tracker (completed actions are
@@ -42,12 +51,67 @@ def get_meeting_notes_tool(project_id: str, on_or_before: Optional[str] = None) 
     return lookup_tools.get_meeting_notes(project_id, on_or_before=on_or_before)
 
 
-# The list the workflow (and later an LLM) is allowed to use.
+# ---------------------------------------------------------------- document retrieval
+@tool
+def retrieve_evidence_tool(project_id: str, meeting_date: str, objective: str,
+                           previous_meeting_date: Optional[str] = None) -> dict:
+    """Search the project files (tracker, updates, meeting notes, guidelines PDF) for evidence
+    about ONE project and label each result Relevant / Partly relevant / Not relevant with a
+    reason and its source (file and line, section or page). Needs: project_id, meeting_date
+    (YYYY-MM-DD) and objective. Returns evidence, relevant_found, assumptions and unreadable documents."""
+    inputs, problems = decision_logic.validate_inputs(project_id, meeting_date, objective, 1, previous_meeting_date)
+    if problems:
+        return {"relevant_found": False, "evidence": [], "problems": problems}
+    return evidence_retrieval.retrieve_evidence(inputs, {"objective": objective})
+
+
+# ---------------------------------------------------------------- rule evaluation
+@tool
+def find_conflicts_tool(project_id: str, meeting_date: str, previous_meeting_date: Optional[str] = None) -> dict:
+    """Compare action statuses in the previous meeting notes with the action tracker and FLAG every
+    difference (it never picks a status). Needs: project_id and meeting_date (YYYY-MM-DD). Optional
+    previous_meeting_date to choose which notes to use. Returns the flagged conflicts with both sources."""
+    inputs, problems = decision_logic.validate_inputs(project_id, meeting_date, "conflict check", 1, previous_meeting_date)
+    if problems:
+        return {"found": False, "conflicts": [], "problems": problems}
+    note, question, _all, _warn = decision_logic.choose_previous_notes(
+        inputs["project_id"], inputs["meeting_date"], inputs["previous_meeting_date"])
+    if question:
+        return {"found": False, "conflicts": [], "question": question}
+    actions = lookup_tools.get_pending_actions(inputs["project_id"], include_completed=True)["records"]
+    conflicts = decision_logic.find_conflicts(note, actions)
+    return {"found": bool(conflicts), "conflicts": conflicts,
+            "message": f"{len(conflicts)} conflict(s) flagged." if note else "No previous notes, so nothing to compare."}
+
+
+@tool
+def prioritise_agenda_items_tool(project_id: str, meeting_date: str, previous_meeting_date: Optional[str] = None) -> dict:
+    """Order the candidate agenda items with the explicit rules: blockers first, then overdue actions,
+    upcoming decisions, other open actions and progress updates (duplicates merged). Needs: project_id and
+    meeting_date (YYYY-MM-DD). Returns the ordered items, each with a reason and its sources. No time limit applied."""
+    return decision_logic.prioritise_agenda_items(project_id, meeting_date, previous_meeting_date)
+
+
+@tool
+def allocate_agenda_time_tool(project_id: str, meeting_date: str, duration_minutes: int,
+                              previous_meeting_date: Optional[str] = None) -> dict:
+    """Give minutes to the prioritised agenda items so the agenda fits the meeting duration, and defer
+    lower-priority items with a reason. Needs: project_id, meeting_date (YYYY-MM-DD), duration_minutes."""
+    ordered = decision_logic.prioritise_agenda_items(project_id, meeting_date, previous_meeting_date)
+    if ordered["status"] != "OK":
+        return {"status": ordered["status"], "message": ordered["message"], "agenda": [], "deferred_items": []}
+    return decision_logic.allocate_agenda_time(ordered["items"], duration_minutes)
+
+
+# The list the workflow (and an LLM, if one is ever allowed to choose tools) may use.
 LOOKUP_TOOLS = [get_pending_actions_tool, get_project_updates_tool, get_meeting_notes_tool]
-TOOLS_BY_NAME = {t.name: t for t in LOOKUP_TOOLS}
+ANALYSIS_TOOLS = [retrieve_evidence_tool, find_conflicts_tool, prioritise_agenda_items_tool, allocate_agenda_time_tool]
+ALL_TOOLS = LOOKUP_TOOLS + ANALYSIS_TOOLS
+TOOLS_BY_NAME = {t.name: t for t in ALL_TOOLS}
 
 
 if __name__ == "__main__":
-    for t in LOOKUP_TOOLS:
+    for t in ALL_TOOLS:
         print(t.name, "->", list(t.args))
-    print(get_pending_actions_tool.invoke({"project_id": "PRJ-7"})["message"])
+    print(allocate_agenda_time_tool.invoke({"project_id": "PRJ-7", "meeting_date": "2026-10-23",
+                                            "duration_minutes": 30, "previous_meeting_date": "2026-10-08"})["message"])

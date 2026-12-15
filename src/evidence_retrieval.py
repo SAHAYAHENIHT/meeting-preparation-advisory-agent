@@ -76,11 +76,14 @@ def load_chunks(data_dir=None):
         from pypdf import PdfReader
         reader = PdfReader(str(pdf))
         found_text = False
+        version = None
         for n, page in enumerate(reader.pages, start=1):
             text = (page.extract_text() or "").strip()
             if text:
                 found_text = True
-                chunks.append({"kind": "guideline", "file": pdf.name, "locator": f"page {n}",
+                m = re.search(r"Version\s+([0-9][0-9.]*)", text)
+                version = version or (m.group(1) if m else None)   # taken from the document's own cover page
+                chunks.append({"kind": "guideline", "file": pdf.name, "locator": f"page {n}", "version": version,
                                "project_id": None, "record": None, "label": f"{pdf.name}, page {n}", "text": text})
         if not found_text:
             unreadable.append(f"{pdf.name} has no readable text (it may be a scanned document; OCR is not supported).")
@@ -110,7 +113,9 @@ def search(query, chunks):
 def grade(chunk, project_id, meeting_date, chosen_note_date, window_start):
     """Return (label, reason) for one chunk."""
     if chunk["kind"] == "guideline":
-        return PARTLY, "General guidance for all projects; it is not evidence about this project."
+        version = chunk.get("version")
+        v = f" (document version {version}, fictional demo, not approved)" if version else ""
+        return PARTLY, f"General guidance for all projects{v}; it is not evidence about this project."
     if chunk["project_id"] != project_id:
         return NOT_RELEVANT, f"It belongs to project {chunk['project_id']}, not {project_id}."
 
@@ -153,8 +158,12 @@ def _run_search(project_id, request, chunks):
     chosen = _newest_note_date(chunks, project_id, meeting_date, request.get("previous_meeting_date"))
     query = f"{project_id} {request.get('objective', '')} {request.get('request_text') or ''}"
     out = []
+    topic_words = _tokens(request.get("objective", "")) | _tokens(request.get("request_text") or "")
     for c in search(query, chunks):
         label, reason = grade(c, project_id, meeting_date, chosen, chosen)
+        topic = sorted(topic_words & _tokens(c["text"]))
+        if topic and c["kind"] != "guideline":
+            reason += f" Topic match: {', '.join(topic)}."
         out.append({"source": c["file"], "locator": c["locator"], "label": c["label"],
                     "excerpt": c["text"][:160], "relevance": label, "reason": reason})
     order = {RELEVANT: 0, PARTLY: 1, NOT_RELEVANT: 2}
@@ -174,23 +183,45 @@ def retrieve_evidence(inputs, request, data_dir=None):
     evidence, query = _run_search(project_id, req, chunks)
     queries, assumptions = [query], []
 
-    if not any(e["relevance"] == RELEVANT for e in evidence):
-        # ONE simple rewrite that keeps the user's meaning: tidy the project ID format.
+    def has_relevant(found):
+        return any(e["relevance"] == RELEVANT for e in found)
+
+    # At most TWO rewrites, each keeping the user's meaning. Every rewrite is reported as an assumption.
+    if not has_relevant(evidence):
+        # Rewrite 1: tidy the project ID format ('prj 7' -> 'PRJ-7').
         fixed = _canonical_project_id(project_id)
         if fixed and fixed != project_id:
             retry, query2 = _run_search(fixed, req, chunks)
             queries.append(query2)
-            if any(e["relevance"] == RELEVANT for e in retry):
+            if has_relevant(retry):
                 evidence, project_id = retry, fixed
                 assumptions.append(f"I read the project ID '{inputs['project_id']}' as '{fixed}'. Please check this is right.")
+    if not has_relevant(evidence):
+        # Rewrite 2: use an action ID mentioned in the request to find its project.
+        mentioned = re.findall(r"\bA-\d+\b", " ".join(str(request.get(k) or "") for k in
+                                                         ("objective", "request_text", "user_text")).upper())
+        owners = {c["project_id"] for c in chunks if c["kind"] == "tracker" and c["record"]["action_id"] in mentioned}
+        if len(owners) == 1 and next(iter(owners)) != project_id:
+            guess = next(iter(owners))
+            retry, query3 = _run_search(guess, req, chunks)
+            queries.append(query3)
+            if has_relevant(retry):
+                evidence, project_id = retry, guess
+                assumptions.append(f"The request mentions {', '.join(mentioned)}, which belongs to project {guess}, "
+                                   f"so I searched {guess} instead of '{inputs['project_id']}'. Please check this is right.")
 
-    relevant = any(e["relevance"] == RELEVANT for e in evidence)
+    relevant = has_relevant(evidence)
+    known = sorted({c["project_id"] for c in chunks if c["project_id"]})
     msg = ("Relevant evidence found." if relevant else
            f"No relevant evidence was found for project {inputs['project_id']} "
-           f"(searched {len(queries)} time{'s' if len(queries) > 1 else ''}; one rewrite is the maximum).")
-    return {"evidence": evidence, "relevant_found": relevant, "project_id": project_id,
-            "assumptions": assumptions, "unreadable_documents": unreadable,
-            "queries_tried": queries, "message": msg}
+           f"(searched {len(queries)} time{'s' if len(queries) > 1 else ''}; two rewrites is the maximum).")
+    out = {"evidence": evidence, "relevant_found": relevant, "project_id": project_id,
+           "assumptions": assumptions, "unreadable_documents": unreadable,
+           "queries_tried": queries, "message": msg}
+    if not relevant:   # ask the user to clarify, using only project IDs that really exist in the files
+        out["clarifying_question"] = (f"I could not find evidence for project '{inputs['project_id']}'. "
+                                      f"Which project did you mean? Projects in the files: {', '.join(known) or 'none'}.")
+    return out
 
 
 def unsupported_sources(decision, evidence):

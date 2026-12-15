@@ -2,5 +2,4 @@ streamlit
 langchain
 langgraph
 pypdf
-# An LLM provider package is NOT listed: install only the one your trainer approves
-# (for example langchain-openai or langchain-anthropic) and set MEETING_AGENT_LLM. See README.
+langchain-google-genai
