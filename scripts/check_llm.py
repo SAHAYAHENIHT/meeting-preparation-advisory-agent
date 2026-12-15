@@ -26,4 +26,16 @@ try:
 except Exception as err:
     print(f"\nThe model could not be reached: {type(err).__name__}: {str(err)[:300]}")
     print("Common causes: wrong or expired key, model name retired, no internet, free-tier limit reached.")
+    if "NotFound" in type(err).__name__ or "not found" in str(err).lower():
+        print("\nThe model name is not available to your key. Models your key can use for chat:")
+        try:
+            from google import genai
+            key = os.environ.get("GOOGLE_API_KEY") or os.environ.get("GEMINI_API_KEY")
+            for m in genai.Client(api_key=key).models.list():
+                actions = getattr(m, "supported_actions", None) or []
+                if "generateContent" in actions:
+                    print("   ", str(m.name).replace("models/", ""))
+            print('\nPick one and set:  $env:MEETING_AGENT_LLM = "google_genai:<name from the list>"')
+        except Exception as err2:
+            print(f"Could not list the models ({type(err2).__name__}). See Google AI Studio for the current model names.")
     sys.exit(1)

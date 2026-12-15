@@ -154,6 +154,14 @@ if outcome == "RECOMMENDATION":
         with st.expander(f"Deferred items ({len(decision['deferred_items'])})"):
             for item in decision["deferred_items"]:
                 st.write(f"**{item['title']}** — {item['defer_reason']}")
+    summary = decision.get("summary", {})
+    if summary.get("completed_actions"):
+        st.subheader("Completed actions (information only, not on the agenda)")
+        for line in summary["completed_actions"]:
+            st.write("• " + line)
+    elif summary.get("completed_actions_excluded"):
+        st.caption(f"{summary['completed_actions_excluded']} completed action(s) were left out. "
+                   f"Tick 'Also list completed actions' to see them.")
     if result.get("explanation"):
         st.subheader("Explanation (written by the LLM from the result above)")
         st.write(result["explanation"])

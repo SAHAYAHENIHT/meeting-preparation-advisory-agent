@@ -263,6 +263,15 @@ class LlmGuardrails(unittest.TestCase):
         r = ask(g, new_thread_id(), FULL)
         self.assertIn("A-13", r["explanation"])
 
+    def test_block_style_reply_becomes_plain_text(self):
+        blocks = [{"type": "text", "text": "A-13 has a conflict. ", "extras": {"signature": "SECRET-BLOB"}},
+                  {"type": "text", "text": "A person must review."}]
+        self.assertEqual(llm_layer.reply_text(Reply(blocks)), "A-13 has a conflict. A person must review.")
+        g = build_graph(llm=StubLLM(text=blocks))
+        r = ask(g, new_thread_id(), FULL)
+        self.assertEqual(r["explanation"], "A-13 has a conflict. A person must review.")
+        self.assertNotIn("signature", r["explanation"])
+
     def test_invented_details_discarded(self):
         g = build_graph(llm=StubLLM(text="Please also discuss A-99 on 2027-01-01."))
         r = ask(g, new_thread_id(), FULL)

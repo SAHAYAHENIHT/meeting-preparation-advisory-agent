@@ -97,9 +97,27 @@ def phrase_followup(llm, questions):
             ("system", "Turn the list of missing or invalid items into ONE short, polite follow-up question. "
                        "Mention only the items listed. Do not add new requirements."),
             ("human", "\n".join(f"- {q}" for q in questions))])
-        return str(reply.content).strip() or None
+        return reply_text(reply) or None
     except Exception:
         return None
+
+
+def reply_text(reply):
+    """
+    Get plain text out of a model reply. Some models (for example newer Gemini models) return a list of
+    content blocks such as [{'type': 'text', 'text': '...', 'extras': {...}}] instead of a string.
+    Only the text blocks are kept; internal fields such as signatures are dropped.
+    """
+    content = getattr(reply, "content", reply)
+    if isinstance(content, str):
+        return content.strip()
+    parts = []
+    for block in content if isinstance(content, list) else [content]:
+        if isinstance(block, str):
+            parts.append(block)
+        elif isinstance(block, dict) and block.get("type", "text") == "text":
+            parts.append(str(block.get("text", "")))
+    return "".join(parts).strip()
 
 
 def _ids_and_dates(text):
@@ -119,9 +137,13 @@ def explain_result(llm, result):
                        "JSON provided. Do not add facts, rules, sources, names, dates or action IDs that are not "
                        "in the JSON. If the outcome is NEEDS_INFORMATION or NOT_ENOUGH_EVIDENCE, say clearly "
                        "that no recommendation can be made and why. Say that a person must review the proposal. "
-                       "Do not change the agenda or the minutes."),
+                       "Do not change the agenda or the minutes. Write short plain sentences. Do not repeat "
+                       "labels (for example write 'Overdue action A-21: Sign off requirements document', not "
+                       "'Overdue action: Overdue action A-21')."),
             ("human", facts)])
-        text = str(reply.content).strip()
+        text = reply_text(reply)
+        if not text:
+            return None, "The LLM returned an empty explanation."
     except Exception as err:
         return None, f"The LLM explanation could not be produced ({type(err).__name__})."
     extra = _ids_and_dates(text) - _ids_and_dates(facts)

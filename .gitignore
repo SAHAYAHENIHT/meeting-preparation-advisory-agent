@@ -16,3 +16,6 @@ saved_briefs/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Browser-test screenshots
+tests/e2e/screenshots/

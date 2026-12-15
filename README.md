@@ -81,7 +81,7 @@ The app works without an LLM. To enable free-text input and written explanations
 1. Create a free API key at https://aistudio.google.com/apikey (check Google's current free-tier limits).
 2. Set two environment variables in the same PowerShell window where you start the app. **Never put the key in code, in a file in this folder, or in git.**
 ```powershell
-$env:MEETING_AGENT_LLM = "google_genai:gemini-2.5-flash"   # check Google's model list if this name is retired
+$env:MEETING_AGENT_LLM = "google_genai:gemini-3.5-flash-lite"   # model names change; run scripts/check_llm.py to list what your key can use
 $env:GOOGLE_API_KEY = "<your key>"
 py -m streamlit run app.py
 ```
@@ -131,6 +131,11 @@ print(result["status"], result["message"])
 pip install -r requirements-dev.txt
 python -m pytest tests -v
 python scripts/make_docs.py      # regenerates the workflow diagram and docs/test_evidence.md
+
+# Browser (end-to-end) test of every screen with Playwright:
+python -m playwright install chromium
+python tests/e2e/run_ui_scenarios.py              # rules only
+python tests/e2e/run_ui_scenarios.py --with-llm   # also the Gemini scenarios (needs your env vars)
 ```
 
 ## Using your own data
